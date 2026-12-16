@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/Srinidhi444/Reverse-Proxy/internal/upstream"
 )
 
 type Manager struct {
@@ -52,7 +54,7 @@ func NewManager(
 }
 
 // Allow checks whether requests can be sent to an endpoint.
-func (m *Manager) Allow(endpointID string) (*Permit, bool) {
+func (m *Manager) Allow(endpointID string) (upstream.RequestPermit, bool) {
 	m.mu.RLock()
 	breaker, exists := m.breakers[endpointID]
 	m.mu.RUnlock()

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Srinidhi444/Reverse-Proxy/internal/balancer"
+	"github.com/Srinidhi444/Reverse-Proxy/internal/circuitbreaker"
 	"github.com/Srinidhi444/Reverse-Proxy/internal/config"
 	"github.com/Srinidhi444/Reverse-Proxy/internal/health"
 	"github.com/Srinidhi444/Reverse-Proxy/internal/upstream"
@@ -22,12 +23,18 @@ const (
 	healthCheckTimeout  = 2 * time.Second
 	healthCheckPath     = "/health"
 	healthCheckWorkers  = 10
+
+	breakerFailureThreshold    = 5
+	breakerSuccessThreshold    = 2
+	breakerOpenDuration        = 10 * time.Second
+	breakerMaxHalfOpenRequests = 2
 )
 
 type Runtime struct {
-	Services      map[string]*upstream.Service
-	HealthManager *health.Manager
-	HealthChecker *health.Checker
+	Services       map[string]*upstream.Service
+	HealthManager  *health.Manager
+	HealthChecker  *health.Checker
+	CircuitBreaker *circuitbreaker.Manager
 }
 
 func Build(cfg *config.Config) (*Runtime, error) {
@@ -51,6 +58,7 @@ func Build(cfg *config.Config) (*Runtime, error) {
 
 	var allEndpoints []*upstream.Endpoint
 
+	// Step 1: Build services and collect all endpoints.
 	for name, serviceConfig := range cfg.Services {
 		service := &upstream.Service{
 			Name:      name,
@@ -75,20 +83,51 @@ func Build(cfg *config.Config) (*Runtime, error) {
 			allEndpoints = append(allEndpoints, endpoint)
 		}
 
+		rt.Services[name] = service
+	}
+
+	// Step 2: Collect endpoint IDs.
+	endpointIDs := make([]string, 0, len(allEndpoints))
+
+	for _, endpoint := range allEndpoints {
+		endpointIDs = append(endpointIDs, endpoint.ID)
+	}
+
+	// Step 3: Create one circuit breaker per endpoint.
+	breakerManager, err := circuitbreaker.NewManager(
+		endpointIDs,
+		breakerFailureThreshold,
+		breakerSuccessThreshold,
+		breakerOpenDuration,
+		breakerMaxHalfOpenRequests,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"failed to initialize circuit breakers: %w",
+			err,
+		)
+	}
+
+	rt.CircuitBreaker = breakerManager
+
+	// Step 4: Construct balancers with shared health and breaker managers.
+	for name, service := range rt.Services {
+		serviceConfig := cfg.Services[name]
+
 		serviceBalancer, err := buildBalancer(
 			config.BalanceType(serviceConfig.LoadBalancer),
 			service.Endpoints,
 			healthManager,
+			breakerManager,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("service %q: %w", name, err)
 		}
 
 		service.Balancer = serviceBalancer
-		rt.Services[name] = service
 	}
 
-	// NewChecker registers all endpoints with the health manager.
+	// Step 5: Initialize active health checker.
 	rt.HealthChecker = health.NewChecker(
 		healthManager,
 		allEndpoints,
@@ -130,7 +169,6 @@ func newTransport() *http.Transport {
 	transport.ResponseHeaderTimeout = 10 * time.Second
 	transport.DialContext = dialer.DialContext
 	transport.TLSHandshakeTimeout = 5 * time.Second
-
 	transport.ForceAttemptHTTP2 = false
 
 	return transport
@@ -147,13 +185,22 @@ func buildBalancer(
 	strategy config.BalanceType,
 	endpoints []*upstream.Endpoint,
 	healthProvider upstream.HealthProvider,
+	circuitBreaker upstream.CircuitBreakerProvider,
 ) (upstream.Balancer, error) {
 	switch strategy {
 	case config.RoundRobin:
-		return balancer.NewRoundRobin(endpoints, healthProvider), nil
+		return balancer.NewRoundRobin(
+			endpoints,
+			healthProvider,
+			circuitBreaker,
+		), nil
 
 	case config.LeastConnections:
-		return balancer.NewLeastConnections(endpoints, healthProvider), nil
+		return balancer.NewLeastConnections(
+			endpoints,
+			healthProvider,
+			circuitBreaker,
+		), nil
 
 	default:
 		return nil, fmt.Errorf(
