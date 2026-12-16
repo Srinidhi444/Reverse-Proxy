@@ -170,3 +170,24 @@ func (b *Breaker) State() State {
 
 	return b.state
 }
+
+func (p *Permit) Abandon() {
+	if p == nil || p.breaker == nil {
+		return
+	}
+
+	p.once.Do(func() {
+		b := p.breaker
+
+		b.mu.Lock()
+		defer b.mu.Unlock()
+
+		if p.generation != b.generation || p.state != b.state {
+			return
+		}
+
+		if p.state == HalfOpen && b.halfOpenInFlight > 0 {
+			b.halfOpenInFlight--
+		}
+	})
+}

@@ -10,6 +10,7 @@ type HealthProvider interface {
 
 type RequestPermit interface {
 	Complete(success bool)
+	Abandon()
 }
 
 type CircuitBreakerProvider interface {

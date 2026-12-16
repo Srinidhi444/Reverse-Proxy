@@ -71,10 +71,27 @@ func (s *Server) handleRequest(w http.ResponseWriter, r *http.Request) {
 	defer lease.Release()
 
 	endpoint := lease.Endpoint
+	s.logger.Info(
+		"forwarding request",
+		"service", service.Name,
+		"endpoint", endpoint.ID,
+	)
 
-	// Existing logging
+	outcome := s.proxy.Forward(w, r, endpoint)
 
-	s.proxy.Forward(w, r, endpoint)
+	if lease.Permit != nil {
+		switch {
+		case outcome == proxy.OutcomeSuccess:
+			lease.Permit.Complete(true)
+
+		case outcome.IsFailure():
+			lease.Permit.Complete(false)
+
+		default:
+			lease.Permit.Abandon()
+		}
+	}
+
 }
 
 func (s *Server) Start() error {
