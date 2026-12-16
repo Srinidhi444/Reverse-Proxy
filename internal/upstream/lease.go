@@ -4,14 +4,16 @@ import "sync"
 
 type Lease struct {
 	Endpoint *Endpoint
+	Permit   RequestPermit
 
 	once    sync.Once
 	release func()
 }
 
-func NewLease(endpoint *Endpoint, release func()) *Lease {
+func NewLease(endpoint *Endpoint, permit RequestPermit, release func()) *Lease {
 	return &Lease{
 		Endpoint: endpoint,
+		Permit:   permit,
 		release:  release,
 	}
 }

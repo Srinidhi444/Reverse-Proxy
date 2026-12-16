@@ -73,7 +73,7 @@ func (lc *LeastConnections) Acquire() (*upstream.Lease, error) {
 	lc.mu.Unlock()
 
 	// Release the reservation when the request finishes.
-	return upstream.NewLease(selectedEndpoint, func() {
+	return upstream.NewLease(selectedEndpoint, nil, func() {
 		lc.mu.Lock()
 		defer lc.mu.Unlock()
 

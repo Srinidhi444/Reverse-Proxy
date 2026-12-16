@@ -44,7 +44,7 @@ func (rr *RoundRobin) Acquire() (*upstream.Lease, error) {
 			rr.healthProvider.IsHealthy(endpoint.ID) {
 
 			rr.currentIndex = (index + 1) % len(rr.endpoints)
-			return upstream.NewLease(endpoint, nil), nil
+			return upstream.NewLease(endpoint, nil, nil), nil
 		}
 	}
 
