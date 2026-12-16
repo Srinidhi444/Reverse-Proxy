@@ -7,3 +7,11 @@ type Balancer interface {
 type HealthProvider interface {
 	IsHealthy(endpointID string) bool
 }
+
+type RequestPermit interface {
+	Complete(success bool)
+}
+
+type CircuitBreakerProvider interface {
+	Allow(endpointID string) (RequestPermit, bool)
+}
