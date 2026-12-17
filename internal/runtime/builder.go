@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -38,6 +39,10 @@ type Runtime struct {
 }
 
 func Build(cfg *config.Config) (*Runtime, error) {
+	return BuildWithLogger(cfg, nil)
+}
+
+func BuildWithLogger(cfg *config.Config, logger *slog.Logger) (*Runtime, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("configuration must not be nil")
 	}
@@ -46,7 +51,8 @@ func Build(cfg *config.Config) (*Runtime, error) {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
 
-	healthManager := health.NewManager(
+	healthManager := health.NewManagerWithLogger(
+		logger,
 		failureThreshold,
 		recoveryThreshold,
 	)
@@ -65,17 +71,17 @@ func Build(cfg *config.Config) (*Runtime, error) {
 			Transport: newTransport(),
 		}
 
-		for _, endpointConfig := range serviceConfig.Endpoints {
+		for i, endpointConfig := range serviceConfig.Endpoints {
 			parsedURL, err := url.Parse(endpointConfig.URL)
 			if err != nil {
 				return nil, fmt.Errorf(
-					"failed to parse endpoint URL %q for service %q: %w",
-					endpointConfig.URL, name, err,
+					"failed to parse endpoint URL for service %q",
+					name,
 				)
 			}
 
 			endpoint := &upstream.Endpoint{
-				ID:  name + ":" + parsedURL.String(),
+				ID:  fmt.Sprintf("%s:%d", name, i+1),
 				URL: parsedURL,
 			}
 
@@ -94,7 +100,8 @@ func Build(cfg *config.Config) (*Runtime, error) {
 	}
 
 	// Step 3: Create one circuit breaker per endpoint.
-	breakerManager, err := circuitbreaker.NewManager(
+	breakerManager, err := circuitbreaker.NewManagerWithLogger(
+		logger,
 		endpointIDs,
 		breakerFailureThreshold,
 		breakerSuccessThreshold,

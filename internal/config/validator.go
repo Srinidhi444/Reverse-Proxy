@@ -79,8 +79,8 @@ func (cfg *Config) Validate() error {
 				parsedURL.User != nil ||
 				parsedURL.Fragment != "" {
 				validationErrors = append(validationErrors,
-					fmt.Errorf("services.%s.endpoints[%d].url: invalid URL %q",
-						name, i, endpoint.URL))
+					fmt.Errorf("services.%s.endpoints[%d].url: invalid URL",
+						name, i))
 			}
 		}
 	}

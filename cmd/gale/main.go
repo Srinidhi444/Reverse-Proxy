@@ -18,10 +18,10 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	if err := run(logger); err != nil {
-		logger.Error("Gale failed", "error", err)
+		logger.Error("Gale exited with error", "error", err)
 		os.Exit(1)
 	}
 }
@@ -39,13 +39,31 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("failed to load configuration: %w", err)
 	}
+	logger.Info("configuration loaded", "path", *configPath)
 
 	// 2. Build runtime.
-	rt, err := appRuntime.Build(cfg)
+	rt, err := appRuntime.BuildWithLogger(cfg, logger)
 	if err != nil {
 		return fmt.Errorf("failed to build runtime: %w", err)
 	}
 	defer rt.CloseIdleConnections()
+
+	for name, service := range rt.Services {
+		serviceConfig := cfg.Services[name]
+		logger.Info(
+			"service initialized",
+			"service", name,
+			"endpoint_count", len(service.Endpoints),
+			"load_balancer", serviceConfig.LoadBalancer,
+		)
+		for _, endpoint := range service.Endpoints {
+			logger.Info(
+				"upstream endpoint initialized",
+				"service", name,
+				"endpoint_id", endpoint.ID,
+			)
+		}
+	}
 
 	// 3. Create application context.
 	ctx, cancel := signal.NotifyContext(
@@ -59,14 +77,7 @@ func run(logger *slog.Logger) error {
 	if err := rt.StartHealthChecks(ctx); err != nil {
 		return fmt.Errorf("failed to initialize health checks: %w", err)
 	}
-
-	for name, service := range rt.Services {
-		logger.Info(
-			"service loaded",
-			"name", name,
-			"endpoints", len(service.Endpoints),
-		)
-	}
+	logger.Info("health checker started")
 
 	// 5. Create router.
 	requestRouter := router.New(cfg.Routes, rt.Services)
@@ -108,7 +119,14 @@ func run(logger *slog.Logger) error {
 		serverErrors <- httpServer.Start()
 	}()
 
-	logger.Info("Gale server started", "address", cfg.Server.Address)
+	select {
+	case err := <-serverErrors:
+		if err != nil {
+			return fmt.Errorf("server failed to start: %w", err)
+		}
+		return nil
+	case <-httpServer.Ready():
+	}
 
 	// 10. Wait for either a server error or shutdown signal.
 	select {
@@ -118,7 +136,7 @@ func run(logger *slog.Logger) error {
 		}
 
 	case <-ctx.Done():
-		logger.Info("shutdown signal received")
+		logger.Info("graceful shutdown initiated")
 
 		// Use a fresh context because the application context is cancelled.
 		shutdownCtx, shutdownCancel := context.WithTimeout(
@@ -135,6 +153,7 @@ func run(logger *slog.Logger) error {
 		if err := <-serverErrors; err != nil {
 			return fmt.Errorf("server shutdown failed: %w", err)
 		}
+		logger.Info("graceful shutdown completed")
 	}
 
 	logger.Info("Gale stopped")

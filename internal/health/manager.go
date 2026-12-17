@@ -1,6 +1,7 @@
 package health
 
 import (
+	"log/slog"
 	"sync"
 
 	"github.com/Srinidhi444/Reverse-Proxy/internal/upstream"
@@ -13,9 +14,17 @@ type Manager struct {
 
 	failureThreshold  int
 	recoveryThreshold int
+	logger            *slog.Logger
 }
 
 func NewManager(failureThreshold, recoveryThreshold int) *Manager {
+	return NewManagerWithLogger(nil, failureThreshold, recoveryThreshold)
+}
+
+func NewManagerWithLogger(
+	logger *slog.Logger,
+	failureThreshold, recoveryThreshold int,
+) *Manager {
 	if failureThreshold <= 0 {
 		panic("failure threshold must be greater than zero")
 	}
@@ -28,6 +37,7 @@ func NewManager(failureThreshold, recoveryThreshold int) *Manager {
 		endpoints:         make(map[string]*upstream.Endpoint),
 		failureThreshold:  failureThreshold,
 		recoveryThreshold: recoveryThreshold,
+		logger:            logger,
 	}
 }
 
@@ -60,7 +70,16 @@ func (m *Manager) RecordSuccess(endpointID string) {
 		return
 	}
 
+	previous := state.Status
 	state.RecordSuccess()
+	current := state.Status
+	if previous != current {
+		reason := "recovery_threshold_reached"
+		if previous == Unknown {
+			reason = "initial_health_check_succeeded"
+		}
+		m.logTransition(endpointID, previous, current, reason)
+	}
 }
 
 func (m *Manager) RecordFailure(endpointID string) {
@@ -72,7 +91,38 @@ func (m *Manager) RecordFailure(endpointID string) {
 		return
 	}
 
+	previous := state.Status
 	state.RecordFailure()
+	current := state.Status
+	if previous != current {
+		reason := "failure_threshold_reached"
+		if previous == Unknown {
+			reason = "initial_health_check_failed"
+		}
+		m.logTransition(endpointID, previous, current, reason)
+	}
+}
+
+func (m *Manager) logTransition(
+	endpointID string,
+	previous, current HealthStatus,
+	reason string,
+) {
+	if m.logger == nil {
+		return
+	}
+
+	attributes := []any{
+		"endpoint_id", endpointID,
+		"previous_state", string(previous),
+		"new_state", string(current),
+		"reason", reason,
+	}
+	if current == Unhealthy {
+		m.logger.Warn("health state changed", attributes...)
+	} else {
+		m.logger.Info("health state changed", attributes...)
+	}
 }
 
 func (m *Manager) IsHealthy(endpointID string) bool {

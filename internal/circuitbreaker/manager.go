@@ -2,6 +2,7 @@ package circuitbreaker
 
 import (
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -14,6 +15,24 @@ type Manager struct {
 }
 
 func NewManager(
+	endpointIDs []string,
+	failureThreshold int,
+	successThreshold int,
+	openDuration time.Duration,
+	maxHalfOpenRequests int,
+) (*Manager, error) {
+	return NewManagerWithLogger(
+		nil,
+		endpointIDs,
+		failureThreshold,
+		successThreshold,
+		openDuration,
+		maxHalfOpenRequests,
+	)
+}
+
+func NewManagerWithLogger(
+	logger *slog.Logger,
 	endpointIDs []string,
 	failureThreshold int,
 	successThreshold int,
@@ -33,11 +52,13 @@ func NewManager(
 			return nil, fmt.Errorf("duplicate endpoint ID: %q", endpointID)
 		}
 
-		breaker, err := NewBreaker(
+		breaker, err := newBreaker(
 			failureThreshold,
 			successThreshold,
 			openDuration,
 			maxHalfOpenRequests,
+			logger,
+			endpointID,
 		)
 		if err != nil {
 			return nil, fmt.Errorf(
