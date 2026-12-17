@@ -34,3 +34,13 @@ func TestValidateDoesNotExposeEndpointCredentials(t *testing.T) {
 		t.Fatal("validation error exposed endpoint credentials")
 	}
 }
+
+func TestExampleConfigurationLoadsAndValidates(t *testing.T) {
+	cfg, err := Load("../../examples/gale.yaml")
+	if err != nil {
+		t.Fatalf("load example configuration: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate example configuration: %v", err)
+	}
+}
