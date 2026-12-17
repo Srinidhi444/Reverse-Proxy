@@ -1,0 +1,4 @@
+# Generated race-build artifacts
+/race-build.log
+/test.c
+/test.exe
